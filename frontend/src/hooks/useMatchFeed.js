@@ -1,92 +1,57 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createMatchSocket } from '../services/socket.js';
+import { createFeedSync } from '../services/feedSync.js';
+import { attachFeed } from '../services/feedClient.js';
 import api from '../services/api.js';
 
-const mergeById = (a, b) => {
-  const seen = new Set();
-  return [...a, ...b].filter((m) => (seen.has(m.id) ? false : seen.add(m.id)));
-};
+// Renders at most one update per frame-sized interval, so a burst of replayed balls costs one render.
+const FLUSH_MS = 16;
 
-// Owns the realtime feed for one match.
-// Rules: drop seq <= last (duplicate); apply seq == last + 1; buffer and backfill any gap.
+// Owns the realtime feed for one match. The protocol lives in feedSync (state) and feedClient (wiring).
 export function useMatchFeed(matchId) {
-  const [balls, setBalls] = useState([]);
+  const [feed, setFeed] = useState({ balls: [], version: 0, lastSeq: 0 });
   const [status, setStatus] = useState('connecting');
   const [matchState, setMatchState] = useState(null);
   const [chat, setChat] = useState([]);
-  const [tick, setTick] = useState(0);
-  const lastSeqRef = useRef(0);
 
   useEffect(() => {
-    let cancelled = false;
-    lastSeqRef.current = 0;
-    setBalls([]);
+    let active = true;
+    let frame = null;
+    const sync = createFeedSync();
 
-    const socket = createMatchSocket(matchId, 0);
-    const pending = new Map();
-    let replaying = false;
+    setFeed({ balls: [], version: 0, lastSeq: 0 });
+    setStatus('connecting');
+    setMatchState(null);
+    setChat([]);
 
-    const apply = (ball) => {
-      lastSeqRef.current = ball.seq;
-      setBalls((prev) => [...prev, ball]);
-      setTick((t) => t + 1);
+    const flush = () => {
+      frame = null;
+      if (active) setFeed(sync.snapshot());
     };
-    const drain = () => {
-      let next;
-      while ((next = pending.get(lastSeqRef.current + 1))) {
-        pending.delete(next.seq);
-        apply(next);
-      }
-      for (const seq of pending.keys()) if (seq <= lastSeqRef.current) pending.delete(seq);
-    };
-    const requestReplay = () => {
-      if (replaying) return;
-      replaying = true;
-      socket.emit('replay', { matchId, since: lastSeqRef.current });
+    const scheduleFlush = () => {
+      if (frame === null) frame = setTimeout(flush, FLUSH_MS);
     };
 
-    socket.on('connect', () => {
-      setStatus('live');
-      replaying = false;
-      requestReplay();
+    const socket = createMatchSocket(matchId, () => sync.getLastSeq());
+    const detach = attachFeed({
+      socket,
+      matchId,
+      sync,
+      api,
+      onChange: scheduleFlush,
+      onStatus: (s) => active && setStatus(s),
+      onScoreboard: (data) => active && setMatchState((prev) => ({ ...prev, ...data.match, innings: data.innings })),
+      onMatchState: (s) => active && setMatchState((prev) => ({ ...prev, ...s })),
+      onChat: (list) => active && setChat(list),
     });
-    socket.on('disconnect', () => setStatus('reconnecting'));
-    socket.on('connect_error', () => setStatus('reconnecting'));
-    socket.io.on('reconnect_attempt', () => setStatus('reconnecting'));
-
-    socket.on('ball', (ball) => {
-      if (ball.seq <= lastSeqRef.current) return;
-      if (ball.seq === lastSeqRef.current + 1) {
-        apply(ball);
-        drain();
-        return;
-      }
-      pending.set(ball.seq, ball);
-      requestReplay();
-    });
-    socket.on('replay_done', () => {
-      replaying = false;
-      drain();
-      if (pending.size) requestReplay();
-    });
-    socket.on('commentary', (c) =>
-      setBalls((prev) => prev.map((b) => (b.seq === c.seq ? { ...b, commentary: c.text } : b))),
-    );
-    socket.on('match_state', (s) => setMatchState((prev) => ({ ...prev, ...s })));
-    socket.on('chat', (m) => setChat((prev) => mergeById(prev, [m])));
-
-    api.get(`/matches/${matchId}/chat`)
-      .then((r) => !cancelled && setChat((prev) => mergeById(r.data.messages, prev)))
-      .catch(() => {});
-    api.get(`/matches/${matchId}/scoreboard`)
-      .then((r) => !cancelled && setMatchState((prev) => ({ ...r.data.match, innings: r.data.innings, ...prev })))
-      .catch(() => {});
 
     return () => {
-      cancelled = true;
+      active = false;
+      detach();
       socket.disconnect();
+      if (frame !== null) clearTimeout(frame);
     };
   }, [matchId]);
 
-  return { balls, status, matchState, chat, setChat, tick, lastSeq: lastSeqRef.current };
+  return { balls: feed.balls, status, matchState, chat, setChat, tick: feed.version, lastSeq: feed.lastSeq };
 }

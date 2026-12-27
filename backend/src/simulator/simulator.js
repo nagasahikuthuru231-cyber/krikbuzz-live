@@ -3,7 +3,7 @@ import { DEMO_MATCH } from './config.js';
 import { pickOutcome } from './engine.js';
 import { advanceMatch, startNextInnings } from '../services/deliveryService.js';
 import * as matchRepo from '../repositories/matchRepository.js';
-import { toBallDto } from '../services/ballDto.js';
+import { toBallDto, toMatchStateDto } from '../services/ballDto.js';
 import { generateCommentary } from '../ai/commentary.js';
 import { acquireLeaderLock, renewLeaderLock, releaseLeaderLock, getDesired, instanceId } from './leader.js';
 import * as hub from '../sockets/hub.js';
@@ -24,15 +24,7 @@ export function getSimulatorStatus() {
   return { running, intervalMs: env.simulatorIntervalMs, startedAt, breakUntil: breakUntil || null, instance: instanceId };
 }
 
-const stateDto = (m) => ({
-  type: 'match_state',
-  matchId: m.id,
-  status: m.status,
-  currentInnings: m.currentInnings,
-  target: m.status === 'live' ? m.target : null,
-  teamA: m.teamA,
-  teamB: m.teamB,
-});
+const stateDto = toMatchStateDto;
 
 export async function startSimulator() {
   if (running) return { started: false, reason: 'already running on this instance' };

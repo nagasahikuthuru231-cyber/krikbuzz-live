@@ -14,7 +14,7 @@ All routes are under `/api`. Authenticated routes need `Authorization: Bearer <t
 | GET | `/matches/:id/predictions/state` | optional | Open over, lock state, your prediction, last result |
 | POST | `/matches/:id/predictions` | user | Body `{ innings, over, bucket }`. Buckets: `0-5`, `6-10`, `11+` |
 | GET | `/matches/:id/leaderboard` | optional | Ranked entries and your position |
-| GET | `/matches/:id/chat` | none | Recent approved messages |
+| GET | `/matches/:id/chat` | none | Recent approved messages. Optional `?after=<messageId>` returns up to 100 approved messages after that message, oldest first, with `hasMore`. `reset: true` means the cursor is unknown, so treat the returned list as a fresh window |
 | POST | `/matches/:id/chat` | user | Body `{ text }`. 422 if moderated, 429 if rate limited |
 | POST | `/matches/:id/ask` | none | Body `{ question }`, returns `{ answer, source }` |
 | POST | `/matches/:id/simulate` | admin | Body `{ action: "start" \| "stop" }` |

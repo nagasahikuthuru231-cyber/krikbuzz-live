@@ -32,3 +32,18 @@ export function toBallDto(ball) {
     nextBowler: next.bowler,
   };
 }
+
+// Match-level snapshot sent after every replay and on innings changes. The target only applies
+// while a match is live.
+export function toMatchStateDto(m) {
+  return {
+    type: 'match_state',
+    matchId: m.id,
+    name: m.name,
+    status: m.status,
+    currentInnings: m.currentInnings,
+    target: m.status === 'live' ? m.target : null,
+    teamA: m.teamA,
+    teamB: m.teamB,
+  };
+}

@@ -2,7 +2,7 @@ import * as matchService from '../services/matchService.js';
 import * as predictionService from '../services/predictionService.js';
 import * as chatService from '../services/chatService.js';
 import * as askService from '../services/askService.js';
-import { ballsQuerySchema, matchIdParam, predictionSchema, chatSchema, askSchema, simulateSchema } from '../validators/schemas.js';
+import { ballsQuerySchema, matchIdParam, predictionSchema, chatSchema, chatQuerySchema, askSchema, simulateSchema } from '../validators/schemas.js';
 import { startSimulator, stopSimulator, getSimulatorStatus } from '../simulator/simulator.js';
 import { setDesired } from '../simulator/leader.js';
 import { DEMO_MATCH } from '../simulator/config.js';
@@ -42,7 +42,8 @@ export async function getLeaderboard(req, res) {
 
 export async function getChat(req, res) {
   const { id } = matchIdParam.parse(req.params);
-  res.json({ messages: await chatService.getHistory(id) });
+  const { after } = chatQuerySchema.parse(req.query);
+  res.json(await chatService.getHistory(id, after));
 }
 
 export async function postChat(req, res) {

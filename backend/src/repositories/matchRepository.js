@@ -17,6 +17,14 @@ export const findLastBall = (matchId, tx) =>
 
 export const createBall = (data, tx) => db(tx).ball.create({ data });
 
+export const findBallsBetween = (matchId, since, upTo, take) =>
+  prisma.ball.findMany({
+    where: { matchId, seq: { gt: since, lte: upTo } },
+    orderBy: { seq: 'asc' },
+    take,
+    include: { commentary: { select: { text: true } } },
+  });
+
 export const findBallsSince = (matchId, since, take) =>
   prisma.ball.findMany({
     where: { matchId, seq: { gt: since } },

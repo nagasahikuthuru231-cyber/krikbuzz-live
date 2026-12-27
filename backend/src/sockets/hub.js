@@ -1,11 +1,14 @@
 // Socket.IO realtime hub. Mounted at /ws. Match and since are passed in the handshake query.
+//
+// Replay contract (see docs/websocket.md):
+// - The server replays once per connection, from the handshake `since`, through the replay service.
+// - A client sends `replay` only to recover a detected gap. Requests are coalesced per socket.
+// - Every replay ends with `replay_done` followed by a `match_state` snapshot.
 import { Server } from 'socket.io';
 import { createAdapter } from '@socket.io/redis-adapter';
 import { env } from '../config/env.js';
-import * as matchRepo from '../repositories/matchRepository.js';
-import { toBallDto } from '../services/ballDto.js';
+import { createReplayCoordinator } from '../services/replayService.js';
 
-const PAGE_SIZE = 500;
 let io = null;
 
 const room = (matchId) => `match:${matchId}`;
@@ -14,7 +17,17 @@ const toSeq = (v) => {
   return Number.isInteger(n) && n >= 0 ? n : 0;
 };
 
-export function initRealtime(httpServer, redis = null) {
+// Production dependencies. Repositories are loaded on first use so that importing this module does
+// not create a Prisma client; tests inject in-memory equivalents through initRealtime options.
+export const liveReplayDeps = {
+  findMatch: async (id) => (await import('../repositories/matchRepository.js')).findMatch(id),
+  findLastBall: async (id) => (await import('../repositories/matchRepository.js')).findLastBall(id),
+  findBallsBetween: async (id, since, upTo, take) =>
+    (await import('../repositories/matchRepository.js')).findBallsBetween(id, since, upTo, take),
+  roomOf: room,
+};
+
+export function initRealtime(httpServer, redis = null, options = {}) {
   io = new Server(httpServer, {
     path: '/ws',
     cors: { origin: env.corsOrigin, credentials: true },
@@ -24,43 +37,29 @@ export function initRealtime(httpServer, redis = null) {
   // With Redis, the adapter fans every emit out to sockets on all instances via Redis Pub/Sub.
   if (redis) io.adapter(createAdapter(redis.pub, redis.sub));
 
+  const coordinator = createReplayCoordinator(options.replayDeps ?? liveReplayDeps, options.replay ?? {});
+
   io.on('connection', (socket) => {
     const matchId = String(socket.handshake.query.matchId ?? '');
     const since = toSeq(socket.handshake.query.since);
-    // Clients ask for a replay on connect, after a reconnect, or when they detect a gap.
-    socket.on('replay', (payload = {}) =>
-      replayTo(socket, String(payload.matchId ?? matchId), toSeq(payload.since)),
-    );
-    replayTo(socket, matchId, since);
+
+    socket.on('replay', (payload) => {
+      const p = payload && typeof payload === 'object' ? payload : {};
+      const requested = p.matchId === undefined ? matchId : String(p.matchId);
+      if (requested !== matchId) {
+        socket.emit('error_event', {
+          code: 'MATCH_MISMATCH',
+          retryable: false,
+          message: 'Replay must use the matchId of this connection',
+        });
+        return;
+      }
+      coordinator.request(socket, matchId, toSeq(p.since));
+    });
+
+    coordinator.request(socket, matchId, since);
   });
   return io;
-}
-
-// Joins the room first, then replays from the DB. Live balls that arrive during replay are
-// deduplicated and reordered by the client using seq numbers.
-async function replayTo(socket, matchId, since) {
-  try {
-    if (!matchId || !(await matchRepo.findMatch(matchId))) {
-      socket.emit('error_event', { message: 'Unknown match' });
-      return;
-    }
-    socket.join(room(matchId));
-    let cursor = since;
-    let lastSeq = since;
-    for (;;) {
-      const page = await matchRepo.findBallsSince(matchId, cursor, PAGE_SIZE);
-      for (const ball of page) socket.emit('ball', toBallDto(ball));
-      if (page.length) {
-        cursor = page[page.length - 1].seq;
-        lastSeq = cursor;
-      }
-      if (page.length < PAGE_SIZE) break;
-    }
-    socket.emit('replay_done', { matchId, lastSeq });
-  } catch (err) {
-    console.error('[realtime] replay failed:', err.message);
-    socket.emit('error_event', { message: 'Replay failed, please reconnect' });
-  }
 }
 
 export const broadcastBall = (dto) => io?.to(room(dto.matchId)).emit('ball', dto);

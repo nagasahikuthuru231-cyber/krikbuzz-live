@@ -26,5 +26,6 @@ export const predictionSchema = z.object({
 });
 
 export const chatSchema = z.object({ text: z.string().trim().min(1).max(280) });
+export const chatQuerySchema = z.object({ after: z.string().min(1).max(64).optional() });
 export const askSchema = z.object({ question: z.string().trim().min(3).max(300) });
 export const simulateSchema = z.object({ action: z.enum(['start', 'stop']) });

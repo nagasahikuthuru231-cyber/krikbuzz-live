@@ -15,8 +15,26 @@ export const toChatDto = (m) => ({
   createdAt: m.createdAt,
 });
 
-export async function getHistory(matchId) {
-  return (await chatRepo.recentApproved(matchId)).map(toChatDto);
+export const CHAT_PAGE_SIZE = 100;
+
+// Without `after`: the latest 50 approved messages (response shape unchanged).
+// With `after=<messageId>`: approved messages after that message, oldest first, one page at a time.
+// `hasMore` tells the client to ask again. `reset` means the cursor is unknown (for example, it
+// belongs to another match), so the client should treat the returned messages as a fresh window.
+export async function getHistory(matchId, after) {
+  if (!after) {
+    return { messages: (await chatRepo.recentApproved(matchId)).map(toChatDto) };
+  }
+  const cursor = await chatRepo.findMessageInMatch(matchId, after);
+  if (!cursor) {
+    return { messages: (await chatRepo.recentApproved(matchId)).map(toChatDto), reset: true, hasMore: false };
+  }
+  const rows = await chatRepo.approvedAfter(matchId, cursor, CHAT_PAGE_SIZE + 1);
+  return {
+    messages: rows.slice(0, CHAT_PAGE_SIZE).map(toChatDto),
+    reset: false,
+    hasMore: rows.length > CHAT_PAGE_SIZE,
+  };
 }
 
 export async function postMessage({ matchId, user, text }) {
