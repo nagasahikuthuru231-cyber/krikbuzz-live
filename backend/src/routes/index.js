@@ -1,9 +1,22 @@
 import { Router } from 'express';
 import { requireAuth, optionalAuth, requireRole } from '../middlewares/auth.js';
 import { authLimiter } from '../middlewares/rateLimit.js';
-import * as auth from '../controllers/authController.js';
-import * as match from '../controllers/matchController.js';
-import * as admin from '../controllers/adminController.js';
+import * as authRaw from '../controllers/authController.js';
+import * as matchRaw from '../controllers/matchController.js';
+import * as adminRaw from '../controllers/adminController.js';
+
+// Express 4 does not forward rejected promises from async handlers to the error
+// middleware, so a thrown HttpError/ZodError would hang the request. Wrap them.
+const wrapAll = (mod) =>
+  Object.fromEntries(
+    Object.entries(mod).map(([name, fn]) => [
+      name,
+      typeof fn === 'function' ? (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next) : fn,
+    ]),
+  );
+const auth = wrapAll(authRaw);
+const match = wrapAll(matchRaw);
+const admin = wrapAll(adminRaw);
 
 const router = Router();
 
