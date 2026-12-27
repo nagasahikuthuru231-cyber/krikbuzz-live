@@ -2,7 +2,7 @@ import rateLimit from 'express-rate-limit';
 
 export const apiLimiter = rateLimit({
   windowMs: 60_000,
-  limit: 300,
+  limit: Number(process.env.API_RATE_LIMIT_MAX || 300),
   standardHeaders: 'draft-7',
   legacyHeaders: false,
   message: { error: 'Too many requests, please slow down' },
