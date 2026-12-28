@@ -1,6 +1,9 @@
 import { io as defaultIo } from 'socket.io-client';
 
-const defaultUrl = () => import.meta.env.VITE_WS_URL || window.location.origin;
+// Falls back to the API's origin, so a split deployment only needs VITE_API_URL.
+const defaultUrl = () =>
+  import.meta.env.VITE_WS_URL ||
+  new URL(import.meta.env.VITE_API_URL || '/api', window.location.origin).origin;
 
 // Connects to the realtime hub at /ws. The handshake carries the match and the resume point.
 // `getSince` returns the client's last applied seq. It is re-read on every reconnect attempt, so a
